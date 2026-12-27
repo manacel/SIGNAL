@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sinyal Beli Jual</title>
+<style>
+body{margin:0;padding:16px;font-family:sans-serif;background:#111827;color:#fff;text-align:center}
+select,button{width:100%;padding:14px;margin:6px 0;font-size:17px;border-radius:10px;border:0}
+button{background:#2563eb;color:#fff;font-weight:bold}
+#sig{font-size:44px;font-weight:bold;padding:36px 0;border-radius:16px;background:#374151;margin:12px 0}
+small{color:#9ca3af}canvas{width:100%;height:180px}
+</style></head><body>
+<h2>Sinyal Beli / Jual</h2>
+<select id="coin"><option>BTC</option><option>ETH</option><option>SOL</option><option>XRP</option><option>DOGE</option></select>
+<select id="tf"><option value="1m">1 menit</option><option value="5m">5 menit</option><option value="15m" selected>15 menit</option><option value="1h">1 jam</option></select>
+<button id="go">MULAI PANTAU</button>
+<button id="test">Tes getar</button>
+<div id="sig">-</div>
+<div id="info">Tekan MULAI PANTAU</div>
+<canvas id="c" width="700" height="360"></canvas>
+<p><small>Garis putih: harga. Kuning: EMA 9. Biru: EMA 21.<br>Sinyal otomatis ini sering salah. Bukan saran keuangan.</small></p>
+<script>
+// LOGIC
+function ema(v,n){var k=2/(n+1),e=v[0];return v.map(function(x){return e=x*k+e*(1-k);});}
+function rsi(v,n){var g=0,l=0,i,d;for(i=1;i<v.length;i++){d=v[i]-v[i-1];
+ if(i<=n){g+=Math.max(d,0)/n;l+=Math.max(-d,0)/n;}else{g=(g*(n-1)+Math.max(d,0))/n;l=(l*(n-1)+Math.max(-d,0))/n;}}
+ return g+l===0?50:100*g/(g+l);}
+function analyze(v){var a=ema(v,9),b=ema(v,21),i=v.length-1,r=rsi(v,14),s='TUNGGU';
+ if(a[i-1]<=b[i-1]&&a[i]>b[i]&&r<70)s='BELI';
+ else if(a[i-1]>=b[i-1]&&a[i]<b[i]&&r>30)s='JUAL';
+ return {s:s,r:r,a:a,b:b,trend:a[i]>b[i]?'naik':'turun'};}
+// END
+var $=function(i){return document.getElementById(i)},run=false,timer,last='',lock,gen=0;
+function buzz(p){if(navigator.vibrate)navigator.vibrate(p);else $('info').textContent='HP/browser ini tidak mendukung getar';}
+async function getJSON(u){var r=await fetch(u,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw new Error(r.status);return r.json();}
+// hanya candle yang sudah tutup
+async function closes(coin,tf){
+ var sec={'1m':60,'5m':300,'15m':900,'1h':3600}[tf],now=Date.now();
+ try{var d=await getJSON('https://data-api.binance.vision/api/v3/klines?symbol='+coin+'USDT&interval='+tf+'&limit=120');
+  return {src:'Binance',k:d.filter(function(x){return x[6]<now}).map(function(x){return [x[0],+x[4]]})};}
+ catch(e){var c=await getJSON('https://api.exchange.coinbase.com/products/'+coin+'-USD/candles?granularity='+sec);
+  return {src:'Coinbase',k:c.filter(function(x){return (x[0]+sec)*1000<now}).map(function(x){return [x[0]*1000,x[4]]}).sort(function(a,b){return a[0]-b[0]}).slice(-120)};}
+}
+function draw(v,r){var c=$('c'),x=c.getContext('2d'),n=60,s=[v,r.a,r.b].map(function(q){return q.slice(-n)}),all=[].concat(s[0],s[1],s[2]),
+ lo=Math.min.apply(0,all),hi=Math.max.apply(0,all)||1;x.clearRect(0,0,700,360);x.lineWidth=3;
+ ['#fff','#facc15','#60a5fa'].forEach(function(col,j){x.strokeStyle=col;x.beginPath();s[j].forEach(function(y,i){
+ x[i?'lineTo':'moveTo'](i*700/(s[j].length-1),340-(y-lo)/((hi-lo)||1)*320)});x.stroke()});}
+async function tick(g){
+ if(!run||g!==gen)return;
+ try{var coin=$('coin').value,d=await closes(coin,$('tf').value);
+  if(!run||g!==gen)return;
+  if(d.k.length<30)throw new Error('data kurang');
+  var v=d.k.map(function(x){return x[1]}),r=analyze(v),t=d.k[d.k.length-1][0];
+  $('sig').textContent=r.s;$('sig').style.background=r.s==='BELI'?'#16a34a':r.s==='JUAL'?'#dc2626':'#374151';
+  $('info').textContent=coin+' $'+v[v.length-1]+' | tren '+r.trend+' | RSI '+r.r.toFixed(0)+' | '+d.src+' | cek '+new Date().toLocaleTimeString('id-ID');
+  draw(v,r);
+  if(r.s==='BELI'&&last!==coin+t){last=coin+t;buzz([800,300,800,300,800]);}
+ }catch(e){$('sig').textContent='-';$('sig').style.background='#374151';$('info').textContent='Gagal ambil data ('+e.message+'). Dicoba lagi.';}
+ timer=setTimeout(function(){tick(g)},15000);
+}
+async function awake(){try{lock=await navigator.wakeLock.request('screen')}catch(e){}}
+function stop(){run=false;gen++;clearTimeout(timer);if(lock)lock.release();$('go').textContent='MULAI PANTAU';$('sig').textContent='-';$('sig').style.background='#374151';}
+$('go').onclick=function(){if(run){stop();return}run=true;last='';$('go').textContent='BERHENTI';$('info').textContent='Mengambil data...';buzz(100);awake();tick(++gen);};
+$('coin').onchange=$('tf').onchange=function(){if(run){clearTimeout(timer);tick(++gen)}};
+$('test').onclick=function(){buzz([800,300,800])};
+document.addEventListener('visibilitychange',function(){if(run&&!document.hidden)awake()});
+</script></body></html>
